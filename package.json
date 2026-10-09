@@ -1,0 +1,52 @@
+{
+  "name": "amazingly-fitting",
+  "author": "arzyk",
+  "version": "1.0.0",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {
+    "@rebble/clay": "^1.1.0"
+  },
+  "pebble": {
+    "displayName": "Amazingly Fitting",
+    "uuid": "6c399249-480c-4548-a93b-0abc5beca57d",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": true
+    },
+    "messageKeys": [
+      "Slot1",
+      "Slot2",
+      "Imperial",
+      "Light",
+      "AccentColor",
+      "GoalBar",
+      "StepGoal",
+      "WeatherTemp",
+      "WeatherCode",
+      "RequestWeather",
+      "Icon1Color",
+      "Icon2Color"
+    ],
+    "resources": {
+      "media": []
+    },
+    "capabilities": [
+      "health",
+      "location",
+      "configurable"
+    ]
+  },
+  "license": "MIT"
+}
