@@ -6,7 +6,8 @@ Pebble watchface modelled on the default Amazfit Bip face: big LECO digits
 - Widgets: heart rate, steps, distance, active kcal, sleep, battery, phone
   connection, date, weather (Open-Meteo, no API key)
 - Light/dark theme, icon accent color, optional step-goal bar/ring
-- Timeline Quick View: widgets hide and the time re-centers
+- Timeline Quick View: the time re-centers above one widget of your choice
+  (date by default)
 
 Platforms: basalt, chalk, diorite, emery, flint, gabbro.
 

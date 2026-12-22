@@ -37,7 +37,8 @@
       "WeatherCode",
       "RequestWeather",
       "Icon1Color",
-      "Icon2Color"
+      "Icon2Color",
+      "QuickSlot"
     ],
     "resources": {
       "media": []

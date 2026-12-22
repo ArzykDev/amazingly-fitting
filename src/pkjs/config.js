@@ -17,10 +17,15 @@ module.exports = [
     type: 'section',
     items: [
       { type: 'heading', defaultValue: 'Widgets' },
-      { type: 'select', messageKey: 'Slot1', label: 'Top widget', defaultValue: '1', options: widgets },
+      // Only diorite and emery have a heart rate sensor. Keep in sync with DEFAULT_SLOT1 in main.c.
+      { type: 'select', messageKey: 'Slot1', label: 'Top widget', defaultValue: '1', options: widgets,
+        capabilities: ['NOT_PLATFORM_BASALT', 'NOT_PLATFORM_CHALK', 'NOT_PLATFORM_FLINT', 'NOT_PLATFORM_GABBRO'] },
+      { type: 'select', messageKey: 'Slot1', label: 'Top widget', defaultValue: '8', options: widgets,
+        capabilities: ['NOT_PLATFORM_DIORITE', 'NOT_PLATFORM_EMERY'] },
       { type: 'color', messageKey: 'Icon1Color', label: 'Top icon color', defaultValue: '0xFF0000', capabilities: ['COLOR'] },
       { type: 'select', messageKey: 'Slot2', label: 'Bottom widget', defaultValue: '2', options: widgets },
       { type: 'color', messageKey: 'Icon2Color', label: 'Bottom icon color', defaultValue: '0x55AAFF', capabilities: ['COLOR'] },
+      { type: 'select', messageKey: 'QuickSlot', label: 'Widget during Quick View', defaultValue: '8', options: widgets },
       { type: 'toggle', messageKey: 'Imperial', label: 'Imperial units (mi, °F)', defaultValue: false }
     ]
   },

@@ -6,14 +6,22 @@ function fetchWeather() {
   navigator.geolocation.getCurrentPosition(function (pos) {
     var xhr = new XMLHttpRequest();
     xhr.onload = function () {
+      if (this.status !== 200) {
+        console.log('Weather error: HTTP ' + this.status);
+        return;
+      }
       var current = JSON.parse(this.responseText).current;
       Pebble.sendAppMessage({
-        WeatherTemp: Math.round(current.temperature_2m),
+        WeatherTemp: Math.round(current.temperature_2m * 10),
         WeatherCode: current.weather_code
       });
     };
+    xhr.onerror = xhr.ontimeout = function () {
+      console.log('Weather request failed');
+    };
     xhr.open('GET', 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.coords.latitude +
       '&longitude=' + pos.coords.longitude + '&current=temperature_2m,weather_code');
+    xhr.timeout = 15000;
     xhr.send();
   }, function (err) {
     console.log('Location error: ' + err.message);

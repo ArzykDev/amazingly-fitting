@@ -1,15 +1,23 @@
 #include <pebble.h>
 
 #define SETTINGS_KEY 3
-#define WEATHER_KEY 2
+#define WEATHER_KEY 4
 #define BIG_SCREEN (PBL_DISPLAY_HEIGHT >= 200)
 #define ICON_SCALE (BIG_SCREEN ? 2 : 1)
 #define ICON_SIZE (12 * ICON_SCALE)
 #define BAR_H 4
 #define WEATHER_REFRESH (30 * 60)
+#define WEATHER_RETRY (10 * 60)
 #define WEATHER_MAX_AGE (3 * 60 * 60)
 
 enum { W_NONE, W_HR, W_STEPS, W_DIST, W_KCAL, W_SLEEP, W_BATT, W_PHONE, W_DATE, W_WEATHER };
+
+// The other platforms have no heart rate sensor. Keep in sync with Slot1 in config.js.
+#if defined(PBL_PLATFORM_DIORITE) || defined(PBL_PLATFORM_EMERY)
+#define DEFAULT_SLOT1 W_HR
+#else
+#define DEFAULT_SLOT1 W_DATE
+#endif
 
 typedef struct {
   uint8_t slot[2];
@@ -19,10 +27,11 @@ typedef struct {
   GColor accent;
   bool goal_bar;
   int32_t step_goal;
+  uint8_t quick_slot;
 } Settings;
 
 typedef struct {
-  int16_t temp_c;
+  int16_t temp_c10;  // tenths of a degree Celsius
   uint8_t code;
   time_t at;
 } Weather;
@@ -35,9 +44,9 @@ static const Icon ICON_HEART = {
   "...######...", "....####....", ".....##.....", "............",
 };
 static const Icon ICON_STEPS = {
-  "..##........", ".####.......", ".####.......", ".####.......",
-  "..##....##..", ".......####.", "..##...####.", "..##...####.",
-  "........##..", "............", "........##..", "........##..",
+  "..##....##..", ".####..####.", "#####..#####", "#####..#####",
+  "#####..#####", "#####..#####", ".####..####.", ".###....###.",
+  "............", ".####..####.", ".####..####.", "..##....##..",
 };
 static const Icon ICON_DIST = {
   "....####....", "...######...", "..###..###..", "..##....##..",
@@ -109,24 +118,27 @@ static GFont s_time_big, s_time_small, s_value_font;
 
 static void load_settings(void) {
   s_settings = (Settings){
-    .slot = {W_HR, W_STEPS},
+    .slot = {DEFAULT_SLOT1, W_STEPS},
     .icon = {PBL_IF_COLOR_ELSE(GColorRed, GColorWhite), PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorWhite)},
     .accent = PBL_IF_COLOR_ELSE(GColorPictonBlue, GColorWhite),
     .step_goal = 10000,
+    .quick_slot = W_DATE,
   };
   persist_read_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
   persist_read_data(WEATHER_KEY, &s_weather, sizeof(s_weather));
 }
 
 static bool weather_wanted(void) {
-  return s_settings.slot[0] == W_WEATHER || s_settings.slot[1] == W_WEATHER;
+  return s_settings.slot[0] == W_WEATHER || s_settings.slot[1] == W_WEATHER ||
+         s_settings.quick_slot == W_WEATHER;
 }
 
-// force skips the request throttle; used when JS has just come up or settings changed.
+// force skips the retry throttle; used when JS has just come up, the phone reconnects or settings changed.
 static void request_weather(bool force) {
   time_t now = time(NULL);
   if (!weather_wanted() || now - s_weather.at < WEATHER_REFRESH) return;
-  if (!force && now - s_weather_requested < WEATHER_REFRESH) return;
+  if (!force && now - s_weather_requested < WEATHER_RETRY) return;
+  if (!connection_service_peek_pebble_app_connection()) return;
   DictionaryIterator *iter;
   if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
   dict_write_uint8(iter, MESSAGE_KEY_RequestWeather, 1);
@@ -140,6 +152,10 @@ static const char *const *weather_icon(uint8_t code) {
   if ((code >= 71 && code <= 77) || code == 85 || code == 86) return ICON_SNOW;
   if (code >= 95) return ICON_STORM;
   return ICON_RAIN;
+}
+
+static int round_div(int n, int d) {
+  return (n + (n < 0 ? -d : d) / 2) / d;
 }
 
 // Fills buf with the widget's value and returns its icon.
@@ -183,7 +199,8 @@ static const char *const *widget_value(int widget, char *buf, size_t len) {
         snprintf(buf, len, "--");
         return ICON_CLOUD;
       }
-      snprintf(buf, len, "%d", s_settings.imperial ? s_weather.temp_c * 9 / 5 + 32 : s_weather.temp_c);
+      snprintf(buf, len, "%d", s_settings.imperial ? round_div(s_weather.temp_c10 * 9 + 1600, 50)
+                                                   : round_div(s_weather.temp_c10, 10));
       return weather_icon(s_weather.code);
   }
   return NULL;
@@ -255,7 +272,12 @@ static void canvas_update(Layer *layer, GContext *ctx) {
 
   int widgets[2], rows = 0;
   GColor icon_colors[2];
-  if (!quick_view) {
+  if (quick_view) {
+    if (s_settings.quick_slot != W_NONE) {
+      icon_colors[rows] = PBL_IF_COLOR_ELSE(s_settings.icon[s_settings.quick_slot == s_settings.slot[1]], fg);
+      widgets[rows++] = s_settings.quick_slot;
+    }
+  } else {
     for (int i = 0; i < 2; i++) {
       if (s_settings.slot[i] == W_NONE) continue;
       icon_colors[rows] = PBL_IF_COLOR_ELSE(s_settings.icon[i], fg);
@@ -265,21 +287,20 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   bool goal_bar = s_settings.goal_bar && !quick_view;
 
   // Visible digit height is roughly 3/4 of the font's text box; overlap lines by the rest.
-  GSize value_box = text_size("0", s_value_font);
-  int row_h = value_box.h * 3 / 4 + 2 * ICON_SCALE;
-  int widgets_h = rows ? rows * row_h + row_h / 2 : 0;
+  int row_h = BIG_SCREEN ? ICON_SIZE + 8 : text_size("0", s_value_font).h * 3 / 4 + 2;
   int avail_h = area.size.h - (goal_bar ? 2 * BAR_H : 0) - 4;
 
   GFont time_font = s_time_big;
   GSize time_box = text_size("00", time_font);
   int line_h = time_box.h * 3 / 4;
-  if (2 * line_h + line_h / 6 + widgets_h > avail_h) {
+  if (2 * line_h + line_h / 10 + line_h / 2 + rows * row_h > avail_h) {
     time_font = s_time_small;
     time_box = text_size("00", time_font);
     line_h = time_box.h * 3 / 4;
   }
-  int gap = line_h / 6;
-  int total_h = 2 * line_h + gap + widgets_h;
+  int gap = line_h / 10;
+  int widgets_gap = rows ? line_h / 2 : 0;
+  int total_h = 2 * line_h + gap + widgets_gap + rows * row_h;
   int top = area.origin.y + (area.size.h - (goal_bar ? 2 * BAR_H : 0) - total_h) / 2;
   int pad = time_box.h - line_h;
 
@@ -297,7 +318,7 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   graphics_draw_text(ctx, mm, time_font, GRect(0, top + line_h + gap - pad, full.size.w, time_box.h),
                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 
-  int y = top + 2 * line_h + gap + row_h / 2;
+  int y = top + 2 * line_h + gap + widgets_gap;
   for (int i = 0; i < rows; i++, y += row_h) {
     int x = (full.size.w - widget_width(widgets[i])) / 2;
     draw_widget(ctx, widgets[i], GPoint(x, y), row_h, icon_colors[i], fg);
@@ -336,6 +357,7 @@ static void battery_handler(BatteryChargeState state) {
 }
 
 static void connection_handler(bool connected) {
+  if (connected) request_weather(true);
   redraw();
 }
 
@@ -350,7 +372,7 @@ static int32_t tuple_int(Tuple *t) {
 static void inbox_received(DictionaryIterator *iter, void *context) {
   Tuple *t;
   if ((t = dict_find(iter, MESSAGE_KEY_WeatherTemp))) {
-    s_weather.temp_c = tuple_int(t);
+    s_weather.temp_c10 = tuple_int(t);
     if ((t = dict_find(iter, MESSAGE_KEY_WeatherCode))) s_weather.code = tuple_int(t);
     s_weather.at = time(NULL);
     persist_write_data(WEATHER_KEY, &s_weather, sizeof(s_weather));
@@ -359,6 +381,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   bool settings_changed = false;
   if ((t = dict_find(iter, MESSAGE_KEY_Slot1))) { s_settings.slot[0] = tuple_int(t); settings_changed = true; }
   if ((t = dict_find(iter, MESSAGE_KEY_Slot2))) { s_settings.slot[1] = tuple_int(t); settings_changed = true; }
+  if ((t = dict_find(iter, MESSAGE_KEY_QuickSlot))) { s_settings.quick_slot = tuple_int(t); settings_changed = true; }
   if ((t = dict_find(iter, MESSAGE_KEY_Imperial))) { s_settings.imperial = tuple_int(t); settings_changed = true; }
   if ((t = dict_find(iter, MESSAGE_KEY_Light))) { s_settings.light = tuple_int(t); settings_changed = true; }
   if ((t = dict_find(iter, MESSAGE_KEY_GoalBar))) { s_settings.goal_bar = tuple_int(t); settings_changed = true; }
@@ -388,8 +411,8 @@ static void window_unload(Window *window) {
 static void init(void) {
   load_settings();
 
-#if defined(FONT_KEY_LECO_60_BOLD_NUMBERS_AM_PM)
-  s_time_big = fonts_get_system_font(FONT_KEY_LECO_60_BOLD_NUMBERS_AM_PM);
+#if defined(FONT_KEY_LECO_60_NUMBERS_AM_PM)
+  s_time_big = fonts_get_system_font(FONT_KEY_LECO_60_NUMBERS_AM_PM);
 #else
   s_time_big = fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
 #endif
