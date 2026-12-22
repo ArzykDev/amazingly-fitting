@@ -109,6 +109,16 @@ static const Icon ICON_FOG = {
   "............", "############", "............", "............",
 };
 
+// Platforms without the 60px LECO draw digits of the same size from seven bars:
+// bit 0 top, 1 top right, 2 bottom right, 3 bottom, 4 bottom left, 5 top left, 6 middle.
+#if !defined(FONT_KEY_LECO_60_NUMBERS_AM_PM)
+#define DRAWN_DIGITS
+#define DIGIT_W 28
+#define DIGIT_H 42
+#define DIGIT_STROKE 8
+static const uint8_t DIGIT_BARS[10] = {0x3f, 0x00, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
+#endif
+
 static Window *s_window;
 static Layer *s_canvas;
 static Settings s_settings;
@@ -260,6 +270,49 @@ static int widget_width(int widget) {
   return ICON_SIZE + 4 * ICON_SCALE + (buf[0] ? text_size(buf, s_value_font).w : 0);
 }
 
+#if defined(DRAWN_DIGITS)
+static void draw_digit(GContext *ctx, int digit, int x, int y) {
+  const int w = DIGIT_W, h = DIGIT_H, s = DIGIT_STROKE;
+  if (digit == 1) {
+    graphics_fill_rect(ctx, GRect(x + 2, y, w / 2 + s / 2 - 2, s), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(x + (w - s) / 2, y, s, h), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(x + 2, y + h - s, w - 4, s), 0, GCornerNone);
+    return;
+  }
+  const GRect bars[] = {
+    GRect(x, y, w, s),
+    GRect(x + w - s, y, s, h / 2),
+    GRect(x + w - s, y + h / 2, s, h / 2),
+    GRect(x, y + h - s, w, s),
+    GRect(x, y + h / 2, s, h / 2),
+    GRect(x, y, s, h / 2),
+    GRect(x, y + (h - s) / 2, w, s),
+  };
+  for (int i = 0; i < 7; i++) {
+    if (DIGIT_BARS[digit] & (1 << i)) graphics_fill_rect(ctx, bars[i], 0, GCornerNone);
+  }
+}
+#endif
+
+// font is NULL for the drawn digits.
+static void draw_time_line(GContext *ctx, int value, GFont font, int y, int line_h, int width, GColor fg) {
+#if defined(DRAWN_DIGITS)
+  if (!font) {
+    int x = (width - 2 * DIGIT_W - DIGIT_STROKE) / 2;
+    graphics_context_set_fill_color(ctx, fg);
+    draw_digit(ctx, value / 10, x, y);
+    draw_digit(ctx, value % 10, x + DIGIT_W + DIGIT_STROKE, y);
+    return;
+  }
+#endif
+  char buf[3];
+  snprintf(buf, sizeof(buf), "%02d", value);
+  int box_h = text_size(buf, font).h;
+  graphics_context_set_text_color(ctx, fg);
+  graphics_draw_text(ctx, buf, font, GRect(0, y - (box_h - line_h), width, box_h),
+                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
+
 static void canvas_update(Layer *layer, GContext *ctx) {
   GRect full = layer_get_bounds(layer);
   GRect area = layer_get_unobstructed_bounds(layer);
@@ -291,32 +344,27 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   int avail_h = area.size.h - (goal_bar ? 2 * BAR_H : 0) - 4;
 
   GFont time_font = s_time_big;
-  GSize time_box = text_size("00", time_font);
-  int line_h = time_box.h * 3 / 4;
+#if defined(DRAWN_DIGITS)
+  int line_h = DIGIT_H;
+#else
+  int line_h = text_size("00", time_font).h * 3 / 4;
+#endif
   if (2 * line_h + line_h / 10 + line_h / 2 + rows * row_h > avail_h) {
     time_font = s_time_small;
-    time_box = text_size("00", time_font);
-    line_h = time_box.h * 3 / 4;
+    line_h = text_size("00", time_font).h * 3 / 4;
   }
   int gap = line_h / 10;
   int widgets_gap = rows ? line_h / 2 : 0;
   int total_h = 2 * line_h + gap + widgets_gap + rows * row_h;
   int top = area.origin.y + (area.size.h - (goal_bar ? 2 * BAR_H : 0) - total_h) / 2;
-  int pad = time_box.h - line_h;
 
   time_t now = time(NULL);
   struct tm *t = localtime(&now);
   int hour = t->tm_hour;
   if (!clock_is_24h_style()) hour = hour % 12 ? hour % 12 : 12;
-  char hh[3], mm[3];
-  snprintf(hh, sizeof(hh), "%02d", hour);
-  snprintf(mm, sizeof(mm), "%02d", t->tm_min);
 
-  graphics_context_set_text_color(ctx, fg);
-  graphics_draw_text(ctx, hh, time_font, GRect(0, top - pad, full.size.w, time_box.h),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-  graphics_draw_text(ctx, mm, time_font, GRect(0, top + line_h + gap - pad, full.size.w, time_box.h),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  draw_time_line(ctx, hour, time_font, top, line_h, full.size.w, fg);
+  draw_time_line(ctx, t->tm_min, time_font, top + line_h + gap, line_h, full.size.w, fg);
 
   int y = top + 2 * line_h + gap + widgets_gap;
   for (int i = 0; i < rows; i++, y += row_h) {
@@ -411,10 +459,8 @@ static void window_unload(Window *window) {
 static void init(void) {
   load_settings();
 
-#if defined(FONT_KEY_LECO_60_NUMBERS_AM_PM)
+#if !defined(DRAWN_DIGITS)
   s_time_big = fonts_get_system_font(FONT_KEY_LECO_60_NUMBERS_AM_PM);
-#else
-  s_time_big = fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
 #endif
   s_time_small = fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
   s_value_font = fonts_get_system_font(BIG_SCREEN ? FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM
