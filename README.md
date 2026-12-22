@@ -1,5 +1,7 @@
 # Amazingly Fitting
 
+[![Build](https://github.com/ArzykDev/amazingly-fitting/actions/workflows/pebble.yml/badge.svg)](https://github.com/ArzykDev/amazingly-fitting/actions/workflows/pebble.yml)
+
 Pebble watchface modelled on the default Amazfit Bip face: big LECO digits
 (hours over minutes) with two configurable icon widgets underneath.
 
@@ -32,6 +34,20 @@ pebble emu-app-config --emulator emery --vnc   # Clay settings page
 
 Watch code is `src/c/main.c`; settings page is `src/pkjs/config.js`;
 plugin readings are handled in `src/pkjs/index.js`.
+
+## Releases
+
+GitHub Actions tests and builds every push and pull request. To release, bump
+`version` in `package.json`, commit it, and push a matching tag:
+
+```sh
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+The tagged build attaches the `.pbw` to a
+[GitHub Release](https://github.com/ArzykDev/amazingly-fitting/releases).
+Upload that file to the Pebble appstore with `pebble publish --pbw <file>`.
 
 ## License
 
