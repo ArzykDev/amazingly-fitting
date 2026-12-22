@@ -1,7 +1,7 @@
 var Clay = require('@rebble/clay');
 var clayConfig = require('./config');
 var READING = require('message_keys').Reading;
-var clay = new Clay(clayConfig);
+var clay = new Clay(clayConfig, null, { autoHandleEvents: false });
 
 // Icon digits, in the order of READING_ICONS in main.c. 0 is the generic icon.
 var CONDITION_ICONS = {
@@ -145,4 +145,49 @@ Pebble.addEventListener('appmessage', function (e) {
   if (mask === wanted && !unavailable) return send();
   wanted = mask;
   resubscribe();
+});
+
+// "Phone battery level". Plugins give no display names, so this tidies up their identifiers.
+function nameOf(p) {
+  var index = p.index && p.index.numericValue ? p.index.numericValue.value : 0;
+  var name = (textOf(p.category, 'shortText') + ' ' + textOf(p.property, 'shortText')).replace(/[\W_]+/g, ' ').trim();
+  return name.charAt(0).toUpperCase() + name.slice(1) + (index ? ' #' + (index + 1) : '');
+}
+
+function labelComplications(instances) {
+  var names = {};
+  instances.forEach(function (x) { names[x.instanceId] = nameOf(x.properties); });
+  clay.config.forEach(function (section) {
+    (section.items || []).forEach(function (item) {
+      (item.options || []).forEach(function (option) {
+        var slot = option.value - 10; // W_COMPLICATION_1 in main.c
+        if (slot >= 0) option.label = 'Complication ' + (slot + 1) + ': ' + (names[slot] || 'not set');
+      });
+    });
+  });
+}
+
+Pebble.addEventListener('showConfiguration', function () {
+  var opened = false, subscription, timeout;
+  function open(envelope) {
+    if (opened) return;
+    opened = true;
+    clearTimeout(timeout);
+    if (subscription) subscription.unsubscribe();
+    if (envelope) labelComplications(envelope.instances);
+    Pebble.openURL(clay.generateUrl());
+  }
+  if (!Pebble.subscribeToSource) return open();
+  timeout = setTimeout(open, 1000); // the page must open even if the names never come
+  subscription = Pebble.subscribeToSource({
+    category: 'preferences',
+    item: 'complications',
+    onData: open,
+    onError: function () { open(); }
+  });
+});
+
+Pebble.addEventListener('webviewclosed', function (e) {
+  if (!e || !e.response) return;
+  Pebble.sendAppMessage(clay.getSettings(e.response), function () {}, function () { console.log('Sending settings failed'); });
 });

@@ -4,17 +4,23 @@ const Module = require('module'),
   load = Module._load;
 Module._load = function (n, ...a) {
   return n === '@rebble/clay'
-    ? function () {}
+    ? function (config) {
+        this.config = config;
+        this.generateUrl = () => 'page';
+        this.getSettings = JSON.parse;
+      }
     : n === 'message_keys'
       ? { Reading: 100 }
       : load.call(this, n, ...a);
 };
 const L = {},
+  opened = [],
   subs = [],
   sent = [];
 global.Pebble = {
   addEventListener: (n, f) => (L[n] = f),
   sendAppMessage: (m) => sent.push(m),
+  openURL: (u) => opened.push(u),
   subscribeToSource: (o) => {
     const s = { o, live: true };
     subs.push(s);
@@ -86,5 +92,28 @@ const one = (p) => ({ instances: [{ instanceId: 'x', properties: p }] });
   assert(subs.length > before);
   L.appmessage({ payload: { RequestReadings: 0 } });
   assert.equal(subs.filter((s) => s.live).length, 0);
+  // The settings page names the complications, and opens exactly once even without them.
+  const options = require('./src/pkjs/config.js')[1].items.find((x) => x.messageKey === 'Slot2').options;
+  const label = (v) => options.find((o) => o.value === v).label;
+  L.showConfiguration();
+  assert.equal(opened.length, 0);
+  const second = pref('3', 'weather', 'location', 'temperature');
+  second.properties.index.numericValue.value = 1;
+  const names = find('preferences')[0].o;
+  names.onData({ instances: [pref('0', 'phone', 'phone_state', 'battery_level'), second] });
+  names.onData({ instances: [] });
+  assert.equal(opened.length, 1);
+  assert.equal(find('preferences').length, 0);
+  assert.equal(label('10'), 'Complication 1: Phone battery level');
+  assert.equal(label('11'), 'Complication 2: not set');
+  assert.equal(label('13'), 'Complication 4: Weather temperature #2');
+  assert.equal(label('9'), 'Weather');
+  L.showConfiguration();
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal(opened.length, 2);
+  L.webviewclosed({ response: '{"Slot1":"10"}' });
+  assert.deepEqual(sent.pop(), { Slot1: '10' });
+  L.webviewclosed({});
+  assert.equal(sent.length, 0);
   console.log('ok');
 })();
