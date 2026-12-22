@@ -1,16 +1,21 @@
 #include <pebble.h>
 
 #define SETTINGS_KEY 3
-#define WEATHER_KEY 4
+#define READINGS_KEY 5  // 4 held weather in 1.0.0
 #define BIG_SCREEN (PBL_DISPLAY_HEIGHT >= 200)
 #define ICON_SCALE (BIG_SCREEN ? 2 : 1)
 #define ICON_SIZE (12 * ICON_SCALE)
 #define BAR_H 4
-#define WEATHER_REFRESH (30 * 60)
-#define WEATHER_RETRY (10 * 60)
-#define WEATHER_MAX_AGE (3 * 60 * 60)
+// Widest icon + value that fits the narrower bottom row, inside the goal ring on round screens.
+#define ROW_MAX_W PBL_IF_ROUND_ELSE(BIG_SCREEN ? 184 : 100, PBL_DISPLAY_WIDTH - 4)
+#define READING_REFRESH (30 * 60)
+#define READING_RETRY (10 * 60)
+#define READING_MAX_AGE (3 * 60 * 60)
 
-enum { W_NONE, W_HR, W_STEPS, W_DIST, W_KCAL, W_SLEEP, W_BATT, W_PHONE, W_DATE, W_WEATHER };
+enum { W_NONE, W_HR, W_STEPS, W_DIST, W_KCAL, W_SLEEP, W_BATT, W_PHONE, W_DATE, W_WEATHER, W_COMPLICATION_1 };
+
+// Phone readings: 0 is weather, 1-5 are the complications picked in the Pebble app.
+#define READINGS 6
 
 // The other platforms have no heart rate sensor. Keep in sync with Slot1 in config.js.
 #if defined(PBL_PLATFORM_DIORITE) || defined(PBL_PLATFORM_EMERY)
@@ -31,10 +36,9 @@ typedef struct {
 } Settings;
 
 typedef struct {
-  int16_t temp_c10;  // tenths of a degree Celsius
-  uint8_t code;
   time_t at;
-} Weather;
+  char text[24];  // icon digit (see READING_ICONS), then the value; empty when there is none
+} Reading;
 
 typedef const char *const Icon[12];
 
@@ -98,15 +102,14 @@ static const Icon ICON_SNOW = {
   "############", ".##########.", "............", ".#...#...#..",
   "............", "...#...#...#", "............", ".#...#...#..",
 };
-static const Icon ICON_STORM = {
-  "....####....", "...######...", ".##########.", "############",
-  "############", ".##########.", "......##....", ".....##.....",
-  "....######..", "......##....", ".....##.....", "....#.......",
+static const Icon ICON_OTHER = {
+  "............", ".####..####.", ".####..####.", ".####..####.",
+  ".####..####.", "............", "............", ".####..####.",
+  ".####..####.", ".####..####.", ".####..####.", "............",
 };
-static const Icon ICON_FOG = {
-  "............", "############", "............", "..########..",
-  "............", "############", "............", "..########..",
-  "............", "############", "............", "............",
+// Keep in sync with the icon digits in index.js.
+static const char *const *const READING_ICONS[] = {
+  ICON_OTHER, ICON_SUN, ICON_CLOUD, ICON_RAIN, ICON_SNOW, ICON_PHONE, ICON_DATE,
 };
 
 // Platforms without the 60px LECO draw digits of the same size from seven bars:
@@ -122,9 +125,10 @@ static const uint8_t DIGIT_BARS[10] = {0x3f, 0x00, 0x5b, 0x4f, 0x66, 0x6d, 0x7d,
 static Window *s_window;
 static Layer *s_canvas;
 static Settings s_settings;
-static Weather s_weather;
-static time_t s_weather_requested;
-static GFont s_time_big, s_time_small, s_value_font;
+static Reading s_readings[READINGS];
+static time_t s_requested;
+static bool s_request_due;
+static GFont s_time_big, s_time_small, s_value_font, s_text_font;
 
 static void load_settings(void) {
   s_settings = (Settings){
@@ -135,37 +139,36 @@ static void load_settings(void) {
     .quick_slot = W_DATE,
   };
   persist_read_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
-  persist_read_data(WEATHER_KEY, &s_weather, sizeof(s_weather));
+  persist_read_data(READINGS_KEY, s_readings, sizeof(s_readings));
 }
 
-static bool weather_wanted(void) {
-  return s_settings.slot[0] == W_WEATHER || s_settings.slot[1] == W_WEATHER ||
-         s_settings.quick_slot == W_WEATHER;
+static int wanted_readings(void) {
+  const uint8_t shown[] = {s_settings.slot[0], s_settings.slot[1], s_settings.quick_slot};
+  int mask = 0;
+  for (int i = 0; i < 3; i++) {
+    if (shown[i] >= W_WEATHER) mask |= 1 << (shown[i] - W_WEATHER);
+  }
+  return mask;
 }
 
-// force skips the retry throttle; used when JS has just come up, the phone reconnects or settings changed.
-static void request_weather(bool force) {
+// Tells JS which readings are shown. force skips the age check and retry throttle; used when JS has
+// just come up, the phone reconnects or settings changed.
+static void request_readings(bool force) {
   time_t now = time(NULL);
-  if (!weather_wanted() || now - s_weather.at < WEATHER_REFRESH) return;
-  if (!force && now - s_weather_requested < WEATHER_RETRY) return;
+  int mask = wanted_readings();
+  if (force) s_request_due = true;
+  bool old = false;
+  for (int i = 0; i < READINGS; i++) {
+    if ((mask & (1 << i)) && now - s_readings[i].at >= READING_REFRESH) old = true;
+  }
+  if (!s_request_due && (!old || now - s_requested < READING_RETRY)) return;
   if (!connection_service_peek_pebble_app_connection()) return;
   DictionaryIterator *iter;
   if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
-  dict_write_uint8(iter, MESSAGE_KEY_RequestWeather, 1);
-  if (app_message_outbox_send() == APP_MSG_OK) s_weather_requested = now;
-}
-
-static const char *const *weather_icon(uint8_t code) {
-  if (code <= 1) return ICON_SUN;
-  if (code <= 3) return ICON_CLOUD;
-  if (code == 45 || code == 48) return ICON_FOG;
-  if ((code >= 71 && code <= 77) || code == 85 || code == 86) return ICON_SNOW;
-  if (code >= 95) return ICON_STORM;
-  return ICON_RAIN;
-}
-
-static int round_div(int n, int d) {
-  return (n + (n < 0 ? -d : d) / 2) / d;
+  dict_write_uint8(iter, MESSAGE_KEY_RequestReadings, mask);
+  if (app_message_outbox_send() != APP_MSG_OK) return;
+  s_requested = now;
+  s_request_due = false;
 }
 
 // Fills buf with the widget's value and returns its icon.
@@ -204,14 +207,16 @@ static const char *const *widget_value(int widget, char *buf, size_t len) {
       strftime(buf, len, "%d-%m", localtime(&now));
       return ICON_DATE;
     }
-    case W_WEATHER:
-      if (time(NULL) - s_weather.at > WEATHER_MAX_AGE) {
-        snprintf(buf, len, "--");
-        return ICON_CLOUD;
-      }
-      snprintf(buf, len, "%d", s_settings.imperial ? round_div(s_weather.temp_c10 * 9 + 1600, 50)
-                                                   : round_div(s_weather.temp_c10, 10));
-      return weather_icon(s_weather.code);
+  }
+  if (widget >= W_WEATHER && widget < W_WEATHER + READINGS) {
+    const Reading *reading = &s_readings[widget - W_WEATHER];
+    unsigned icon = reading->text[0] - '0';
+    if (time(NULL) - reading->at > READING_MAX_AGE || icon >= ARRAY_LENGTH(READING_ICONS)) {
+      snprintf(buf, len, "--");
+      return widget == W_WEATHER ? ICON_CLOUD : ICON_OTHER;
+    }
+    snprintf(buf, len, "%s", reading->text + 1);
+    return READING_ICONS[icon];
   }
   return NULL;
 }
@@ -236,8 +241,13 @@ static GSize text_size(const char *text, GFont font) {
                                                GTextOverflowModeFill, GTextAlignmentLeft);
 }
 
+// The LECO fonts lack most letters and symbols and would draw boxes for them.
+static bool is_leco(const char *text) {
+  return !text[strspn(text, " 0123456789:.,/-\u00b0")];
+}
+
 static void draw_widget(GContext *ctx, int widget, GPoint at, int row_h, GColor icon_color, GColor fg) {
-  char buf[16];
+  char buf[24];
   const char *const *icon = widget_value(widget, buf, sizeof(buf));
   if (!icon) return;
 
@@ -255,19 +265,28 @@ static void draw_widget(GContext *ctx, int widget, GPoint at, int row_h, GColor 
     graphics_draw_line(ctx, icon_at, GPoint(icon_at.x + ICON_SIZE, icon_at.y + ICON_SIZE));
   }
 
-  GSize box = text_size("0", s_value_font);
-  int visible = box.h * 3 / 4;
+  GFont font = s_value_font;
+  int box_h = text_size("0", font).h;
+  int visible = box_h * 3 / 4;
+  int above = box_h - visible;
+  if (!is_leco(buf)) {
+    font = s_text_font;
+    box_h = text_size("0", font).h;
+    visible = BIG_SCREEN ? 18 : 11;  // capital height of Gothic 28 and 18
+    above = BIG_SCREEN ? 10 : 7;
+  }
   graphics_context_set_text_color(ctx, fg);
-  graphics_draw_text(ctx, buf, s_value_font,
-                     GRect(at.x + ICON_SIZE + 4 * ICON_SCALE, at.y + (row_h - visible) / 2 - (box.h - visible),
-                           200, box.h),
-                     GTextOverflowModeFill, GTextAlignmentLeft, NULL);
+  graphics_draw_text(ctx, buf, font,
+                     GRect(at.x + ICON_SIZE + 4 * ICON_SCALE, at.y + (row_h - visible) / 2 - above,
+                           ROW_MAX_W - ICON_SIZE - 4 * ICON_SCALE, box_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
 static int widget_width(int widget) {
-  char buf[16];
+  char buf[24];
   if (!widget_value(widget, buf, sizeof(buf))) return 0;
-  return ICON_SIZE + 4 * ICON_SCALE + (buf[0] ? text_size(buf, s_value_font).w : 0);
+  int w = ICON_SIZE + 4 * ICON_SCALE + (buf[0] ? text_size(buf, is_leco(buf) ? s_value_font : s_text_font).w : 0);
+  return w < ROW_MAX_W ? w : ROW_MAX_W;
 }
 
 #if defined(DRAWN_DIGITS)
@@ -393,7 +412,7 @@ static void redraw(void) {
 
 static void tick_handler(struct tm *tick_time, TimeUnits changed) {
   redraw();
-  request_weather(false);
+  request_readings(false);
 }
 
 static void health_handler(HealthEventType event, void *context) {
@@ -405,7 +424,7 @@ static void battery_handler(BatteryChargeState state) {
 }
 
 static void connection_handler(bool connected) {
-  if (connected) request_weather(true);
+  if (connected) request_readings(true);
   redraw();
 }
 
@@ -419,11 +438,10 @@ static int32_t tuple_int(Tuple *t) {
 
 static void inbox_received(DictionaryIterator *iter, void *context) {
   Tuple *t;
-  if ((t = dict_find(iter, MESSAGE_KEY_WeatherTemp))) {
-    s_weather.temp_c10 = tuple_int(t);
-    if ((t = dict_find(iter, MESSAGE_KEY_WeatherCode))) s_weather.code = tuple_int(t);
-    s_weather.at = time(NULL);
-    persist_write_data(WEATHER_KEY, &s_weather, sizeof(s_weather));
+  for (int i = 0; i < READINGS; i++) {
+    if (!(t = dict_find(iter, MESSAGE_KEY_Reading + i)) || t->type != TUPLE_CSTRING) continue;
+    s_readings[i].at = time(NULL);
+    snprintf(s_readings[i].text, sizeof(s_readings[i].text), "%s", t->value->cstring);
   }
 
   bool settings_changed = false;
@@ -441,7 +459,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     persist_write_data(SETTINGS_KEY, &s_settings, sizeof(s_settings));
   }
 
-  if (settings_changed || dict_find(iter, MESSAGE_KEY_RequestWeather)) request_weather(true);
+  if (settings_changed || dict_find(iter, MESSAGE_KEY_RequestReadings)) request_readings(true);
   redraw();
 }
 
@@ -465,6 +483,7 @@ static void init(void) {
   s_time_small = fonts_get_system_font(FONT_KEY_LECO_42_NUMBERS);
   s_value_font = fonts_get_system_font(BIG_SCREEN ? FONT_KEY_LECO_26_BOLD_NUMBERS_AM_PM
                                                   : FONT_KEY_LECO_20_BOLD_NUMBERS);
+  s_text_font = fonts_get_system_font(BIG_SCREEN ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_18_BOLD);
 
   s_window = window_create();
   window_set_window_handlers(s_window, (WindowHandlers){
@@ -484,6 +503,8 @@ static void init(void) {
 }
 
 static void deinit(void) {
+  // Only here: a plugin reading can change every minute, and flash wears out.
+  persist_write_data(READINGS_KEY, s_readings, sizeof(s_readings));
   window_destroy(s_window);
 }
 

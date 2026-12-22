@@ -33,12 +33,11 @@
       "AccentColor",
       "GoalBar",
       "StepGoal",
-      "WeatherTemp",
-      "WeatherCode",
-      "RequestWeather",
       "Icon1Color",
       "Icon2Color",
-      "QuickSlot"
+      "QuickSlot",
+      "RequestReadings",
+      "Reading[6]"
     ],
     "resources": {
       "media": []
@@ -47,6 +46,23 @@
       "health",
       "location",
       "configurable"
+    ],
+    "usesPermissions": [
+      {
+        "name": "Health",
+        "reason": "To show steps, distance, calories, sleep and heart rate",
+        "required": true
+      },
+      {
+        "name": "Location",
+        "reason": "To show the weather from the Pebble app",
+        "required": false
+      },
+      {
+        "name": "Calendar",
+        "reason": "To show your next event if you pick it as a complication",
+        "required": false
+      }
     ]
   },
   "license": "MIT"

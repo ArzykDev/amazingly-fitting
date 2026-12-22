@@ -4,16 +4,23 @@ Pebble watchface modelled on the default Amazfit Bip face: big LECO digits
 (hours over minutes) with two configurable icon widgets underneath.
 
 - Widgets: heart rate, steps, distance, active kcal, sleep, battery, phone
-  connection, date, weather (Open-Meteo, no API key)
+  connection, date, weather, and any of the five complications picked in the
+  Pebble app (phone battery, next event, readings from other plugins)
 - Light/dark theme, icon accent color, optional step-goal bar/ring
 - Timeline Quick View: the time re-centers above one widget of your choice
   (date by default)
 
 Platforms: basalt, chalk, diorite, emery, flint, gabbro.
 
+Weather and complications come from plugins and need Pebble mobile app 2.0.0
+or later. The rest works without a phone.
+
 ## Develop
 
+Needs SDK 4.44 or later.
+
 ```sh
+node test.js                                   # phone-side logic, no watch needed
 pebble build
 pebble install --emulator emery --vnc          # --vnc = headless, no window
 pebble screenshot --emulator emery --vnc --no-open shot.png
@@ -22,7 +29,7 @@ pebble emu-app-config --emulator emery --vnc   # Clay settings page
 ```
 
 Watch code is `src/c/main.c`; settings page is `src/pkjs/config.js`;
-weather fetch is `src/pkjs/index.js`.
+plugin readings are handled in `src/pkjs/index.js`.
 
 ## License
 
