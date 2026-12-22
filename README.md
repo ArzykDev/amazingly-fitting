@@ -15,6 +15,8 @@ Platforms: basalt, chalk, diorite, emery, flint, gabbro.
 Weather and complications come from plugins and need Pebble mobile app 2.0.0
 or later. The rest works without a phone.
 
+![emery](store/screenshots/emery_1.png) ![gabbro](store/screenshots/gabbro_1.png) ![basalt](store/screenshots/basalt_1.png)
+
 ## Develop
 
 Needs SDK 4.44 or later.

@@ -1,0 +1,16 @@
+Big blocky digits, two small widgets, nothing else. Amazingly Fitting brings the look of the classic Amazfit Bip watchface to your Pebble.
+
+Hours sit on top, minutes below, and you choose the two widgets underneath:
+- Heart rate, steps, distance, active calories, sleep
+- Watch battery, phone connection, date, weather
+- Any reading you pick under Complications in the Pebble app, such as phone battery or your next event
+
+Make it yours:
+- Dark or light theme
+- A separate color for each icon on color watches
+- Optional step goal bar, or a ring on round watches
+- A widget of your choice stays visible during Timeline Quick View
+
+Weather and complications need Pebble mobile app 2.0 or later. Weather uses the first location saved in the Pebble app. Heart rate needs a watch with a heart rate sensor.
+
+Free and open source under the MIT License. This is a fan project, not affiliated with Amazfit or Zepp Health.
